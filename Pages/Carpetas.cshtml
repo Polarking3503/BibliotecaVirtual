@@ -1,0 +1,172 @@
+@page
+@model BibliotecaVirtual.Pages.CarpetasModel
+@{
+    ViewData["Title"] = "Carpetas";
+    ViewData["Active"] = "carpetas";
+}
+
+<h4 class="mb-3"><i class="bi bi-folder-fill text-warning me-2"></i>Gestión de Carpetas</h4>
+
+@if (!string.IsNullOrEmpty(Model.Mensaje))
+{
+    <div class="alert @(Model.MensajeError ? "alert-danger" : "alert-success") alert-dismissible fade show">
+        @Model.Mensaje
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+}
+
+<!-- Crear carpeta -->
+@if (Model.PuedeCrear)
+{
+<div class="card shadow-sm mb-4">
+    <div class="card-header bg-warning text-dark">Nueva Carpeta / Subcarpeta</div>
+    <div class="card-body">
+        <form method="post" asp-page-handler="Crear">
+            <div class="row g-2">
+                <div class="col-md-3">
+                    <input name="nombre" class="form-control" placeholder="Nombre de la carpeta" required />
+                </div>
+                <div class="col-md-3">
+                    <select name="carpetaPadreId" class="form-select" id="selectPadre">
+                        <option value="0">-- Sin carpeta padre (raíz) --</option>
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <select name="bancoId" class="form-select">
+                        <option value="0">-- Sin banco --</option>
+                        @foreach (var b in Model.Bancos)
+                        {
+                            <option value="@b.Id">@b.Nombre</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-md-3">
+                    <button type="submit" class="btn btn-warning w-100">
+                        <i class="bi bi-folder-plus me-1"></i>Crear
+                    </button>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+}
+
+<!-- Árbol de carpetas raíz -->
+<div class="card shadow-sm">
+    <div class="card-header">Carpetas del sistema</div>
+    <div class="card-body">
+        <div class="row g-3" id="carpetasRaiz">
+            @foreach (var c in Model.CarpetasRaiz)
+            {
+                <div class="col-md-3">
+                    <div class="card border-0 shadow-sm carpeta-item"
+                         onclick="navegarRaiz(@c.Id, '@c.Nombre')"
+                         style="cursor:pointer"
+                         data-id="@c.Id">
+                        <div class="card-body text-center py-3">
+                            <i class="bi bi-folder-fill fs-2 @(c.EsSistema ? "text-warning" : "text-primary")"></i>
+                            <div class="mt-1 small fw-semibold">@c.Nombre</div>
+                            @if (c.EsSistema)
+                            {
+                                <span class="badge bg-secondary mt-1" style="font-size:0.65rem">Sistema</span>
+                            }
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+
+        <!-- Panel de navegación de subcarpetas -->
+        <div id="panelSubcarpetas" class="mt-4 d-none">
+            <nav aria-label="breadcrumb">
+                <ol class="breadcrumb" id="breadcrumb">
+                    <li class="breadcrumb-item"><a href="#" onclick="resetNavegacion()">Raíz</a></li>
+                </ol>
+            </nav>
+            <div class="row g-3" id="subCarpetasContainer"></div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+<script>
+    const todasCarpetasRaiz = @Html.Raw(System.Text.Json.JsonSerializer.Serialize(
+        Model.CarpetasRaiz.Select(c => new { c.Id, c.Nombre })));
+
+    // Llenar selector de carpeta padre con las raíz al inicio
+    const sel = document.getElementById('selectPadre');
+    todasCarpetasRaiz.forEach(c => sel.appendChild(new Option(c.Nombre, c.Id)));
+
+    // Stack de navegación: [{id, nombre}]
+    let navStack = [];
+
+    // Desde carpeta raíz: siempre reinicia el stack
+    async function navegarRaiz(id, nombre) {
+        navStack = [];
+        await cargarHijos(id, nombre);
+    }
+
+    function resetNavegacion() {
+        navStack = [];
+        document.getElementById('panelSubcarpetas').classList.add('d-none');
+        renderBreadcrumb();
+    }
+
+    // Navega a un índice del stack (para clicks en breadcrumb)
+    async function navegar(index) {
+        navStack = navStack.slice(0, index + 1);
+        const item = navStack[index];
+        await renderSubcarpetas(item.id);
+        renderBreadcrumb();
+    }
+
+    async function cargarHijos(id, nombre) {
+        navStack.push({ id, nombre });
+        await renderSubcarpetas(id);
+        renderBreadcrumb();
+    }
+
+    async function renderSubcarpetas(id) {
+        const res = await fetch(`/api/carpetas/${id}/hijos`);
+        const hijos = await res.json();
+        const panel = document.getElementById('panelSubcarpetas');
+        const container = document.getElementById('subCarpetasContainer');
+
+        container.innerHTML = '';
+        if (hijos.length === 0) {
+            container.innerHTML = '<div class="col-12 text-muted"><small>Esta carpeta no tiene subcarpetas.</small></div>';
+        } else {
+            hijos.forEach(c => {
+                container.innerHTML += `
+                <div class="col-md-3">
+                    <div class="card border-0 shadow-sm" onclick="cargarHijos(${c.id}, '${c.nombre.replace(/'/g, "\\'")}')" style="cursor:pointer">
+                        <div class="card-body text-center py-3">
+                            <i class="bi bi-folder-fill fs-2 text-primary"></i>
+                            <div class="mt-1 small fw-semibold">${c.nombre}</div>
+                        </div>
+                    </div>
+                </div>`;
+            });
+            // Agregar al selector si no existen
+            hijos.forEach(c => {
+                if (!Array.from(sel.options).find(o => o.value == c.id))
+                    sel.appendChild(new Option(c.nombre, c.id));
+            });
+        }
+        panel.classList.remove('d-none');
+    }
+
+    function renderBreadcrumb() {
+        const bc = document.getElementById('breadcrumb');
+        let html = '<li class="breadcrumb-item"><a href="#" onclick="resetNavegacion(); return false;">Raíz</a></li>';
+        navStack.forEach((item, i) => {
+            if (i < navStack.length - 1) {
+                html += `<li class="breadcrumb-item"><a href="#" onclick="navegar(${i}); return false;">${item.nombre}</a></li>`;
+            } else {
+                html += `<li class="breadcrumb-item active">${item.nombre}</li>`;
+            }
+        });
+        bc.innerHTML = html;
+    }
+</script>
+}
